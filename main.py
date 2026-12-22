@@ -41,6 +41,14 @@ class PromptModel(Protocol):
 
 MODEL_FILE = "promptguard_model.pkl"
 CSV_FILE = "sensitive_patterns.csv"
+CSV_COLUMNS = [
+    "pattern_id",
+    "category",
+    "pattern",
+    "severity",
+    "action",
+    "enabled"
+]
 
 
 # ==========================================
@@ -137,14 +145,94 @@ DEFAULT_RULES: list[Rule] = [
 # ==========================================
 
 def initialize_csv() -> None:
+    required = set(CSV_COLUMNS)
 
     if not os.path.exists(CSV_FILE):
+        valid_rules = []
+        seen_ids = set()
 
-        df = pd.DataFrame(DEFAULT_RULES)
+        for rule in DEFAULT_RULES:
+            pattern_id = str(rule.get("pattern_id", "")).strip()
 
+            if not pattern_id:
+                print("[!] Built-in rule is missing pattern_id")
+                continue
+            if pattern_id in seen_ids:
+                print(f"[!] Duplicate built-in pattern_id: {pattern_id}")
+                continue
+
+            try:
+                re.compile(str(rule["pattern"]))
+            except re.error as error:
+                print(
+                    f"[!] Pattern {pattern_id} has invalid regex: {error}"
+                )
+                continue
+
+            valid_rules.append(rule)
+            seen_ids.add(pattern_id)
+
+        df = pd.DataFrame(valid_rules, columns=CSV_COLUMNS)
         df.to_csv(CSV_FILE, index=False)
-
         print("[+] Intelligence CSV created")
+        return
+
+    try:
+        df = pd.read_csv(CSV_FILE, dtype={"pattern_id": str})
+
+        if not required.issubset(df.columns):
+            print("[!] Intelligence CSV schema is invalid")
+            return
+
+        df["pattern_id"] = df["pattern_id"].apply(
+            lambda value: str(value).strip()
+            if pd.notna(value)
+            else ""
+        )
+
+        existing_ids = {
+            str(pattern_id).strip()
+            for pattern_id in df["pattern_id"].dropna()
+            if str(pattern_id).strip()
+        }
+
+        missing_rules = []
+        seen_ids = set(existing_ids)
+
+        for rule in DEFAULT_RULES:
+            pattern_id = str(rule.get("pattern_id", "")).strip()
+
+            if not pattern_id:
+                print("[!] Built-in rule is missing pattern_id")
+                continue
+
+            if pattern_id in seen_ids:
+                continue
+
+            try:
+                re.compile(str(rule["pattern"]))
+            except re.error as error:
+                print(
+                    f"[!] Pattern {pattern_id} has invalid regex: {error}"
+                )
+                continue
+
+            missing_rules.append(rule)
+            seen_ids.add(pattern_id)
+
+        if missing_rules:
+            df = pd.concat(
+                [df, pd.DataFrame(missing_rules)],
+                ignore_index=True
+            )
+            df.to_csv(CSV_FILE, index=False)
+            print(
+                "[+] Added "
+                f"{len(missing_rules)} new pattern(s) to Intelligence CSV"
+            )
+
+    except Exception as error:
+        print("[!] Could not synchronize Intelligence CSV:", error)
 
 
 def load_rules() -> list[Rule]:
@@ -153,7 +241,7 @@ def load_rules() -> list[Rule]:
 
     try:
 
-        df = pd.read_csv(CSV_FILE)
+        df = pd.read_csv(CSV_FILE, dtype={"pattern_id": str})
 
         required = {
             "pattern_id",
@@ -357,7 +445,7 @@ def calculate_risk(
 
     if prediction in ("CREDENTIALS", "FINANCIAL_DATA"):
         if confidence >= 0.50:
-            risk = max(risk, 70)
+            risk = max(risk, 100)
 
     elif prediction in ("PERSONAL_DATA", "CONFIDENTIAL_DATA"):
         if confidence >= 0.70:
