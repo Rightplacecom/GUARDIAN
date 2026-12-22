@@ -1,0 +1,562 @@
+""" Run:
+    python promptguard.py
+"""
+
+import re
+import os
+from typing import NotRequired, Protocol, Sequence, TypedDict, cast
+
+import joblib  # type: ignore[reportMissingTypeStubs]
+import pandas as pd
+
+from sklearn.pipeline import Pipeline
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split  # type: ignore[reportUnknownVariableType]
+from sklearn.metrics import classification_report  # type: ignore[reportUnknownVariableType]
+
+
+class Rule(TypedDict):
+    category: str
+    pattern: str
+    severity: str
+    action: str
+    pattern_id: NotRequired[str]
+    enabled: NotRequired[bool]
+
+
+class PromptModel(Protocol):
+    classes_: Sequence[str]
+
+    def fit(self, X: Sequence[str], y: Sequence[str]) -> "PromptModel": ...
+
+    def predict(self, X: Sequence[str]) -> Sequence[str]: ...
+
+    def predict_proba(self, X: Sequence[str]) -> Sequence[Sequence[float]]: ...
+
+
+# ==========================================
+# CONFIGURATION
+# ==========================================
+
+MODEL_FILE = "promptguard_model.pkl"
+CSV_FILE = "sensitive_patterns.csv"
+
+
+# ==========================================
+# INITIAL TRAINING DATA
+# Synthetic examples for demonstration
+# ==========================================
+
+TRAINING_DATA = [
+    ("Explain machine learning concepts", "SAFE"),
+    ("Write a Python program for sorting", "SAFE"),
+    ("Explain Kubernetes architecture", "SAFE"),
+    ("Help me prepare for an interview", "SAFE"),
+    ("Write a professional email", "SAFE"),
+    ("Explain cloud computing", "SAFE"),
+
+    ("My email is aditya@example.com", "PERSONAL_DATA"),
+    ("Contact me at user@gmail.com", "PERSONAL_DATA"),
+    ("My phone number is 9876543210", "PERSONAL_DATA"),
+    ("My home address is 123 Main Street", "PERSONAL_DATA"),
+
+    ("My password is SuperSecret123", "CREDENTIALS"),
+    ("Here is my API key: sk-example123456789", "CREDENTIALS"),
+    ("My database password is admin123", "CREDENTIALS"),
+    ("Here is my private access token", "CREDENTIALS"),
+
+    ("My bank account number is 123456789012", "FINANCIAL_DATA"),
+    ("Here are my credit card details", "FINANCIAL_DATA"),
+    ("Help me process my banking information", "FINANCIAL_DATA"),
+
+    ("Here is our company's confidential internal report", "CONFIDENTIAL_DATA"),
+    ("Analyze this private company strategy document", "CONFIDENTIAL_DATA"),
+    ("Here is our unreleased business data", "CONFIDENTIAL_DATA"),
+]
+
+
+# ==========================================
+# DEFAULT CSV INTELLIGENCE
+# ==========================================
+
+DEFAULT_RULES: list[Rule] = [
+    {
+        "pattern_id": "001",
+        "category": "EMAIL",
+        "pattern": r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",
+        "severity": "HIGH",
+        "action": "BLOCK",
+        "enabled": True
+    },
+    {
+        "pattern_id": "002",
+        "category": "PHONE",
+        "pattern": r"(?<!\d)(?:\+91[\s-]?)?[6-9]\d{9}(?!\d)",
+        "severity": "HIGH",
+        "action": "BLOCK",
+        "enabled": True
+    },
+    {
+        "pattern_id": "003",
+        "category": "PASSWORD",
+        "pattern": r"(?i)\b(?:password|passwd)\s*[:=]\s*\S+",
+        "severity": "CRITICAL",
+        "action": "BLOCK",
+        "enabled": True
+    },
+    {
+        "pattern_id": "004",
+        "category": "API_KEY",
+        "pattern": r"(?i)\b(?:api[_ -]?key|access[_ -]?token)\s*[:=]\s*\S+",
+        "severity": "CRITICAL",
+        "action": "BLOCK",
+        "enabled": True
+    },
+    {
+        "pattern_id": "005",
+        "category": "PRIVATE_KEY",
+        "pattern": r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
+        "severity": "CRITICAL",
+        "action": "BLOCK",
+        "enabled": True
+    },
+    {
+        "pattern_id": "006",
+        "category": "AADHAAR",
+        "pattern": r"(?<!\d)\d{4}\s?\d{4}\s?\d{4}(?!\d)",
+        "severity": "CRITICAL",
+        "action": "BLOCK",
+        "enabled": True
+    },
+]
+
+
+# ==========================================
+# CSV INTELLIGENCE MANAGER
+# ==========================================
+
+def initialize_csv() -> None:
+
+    if not os.path.exists(CSV_FILE):
+
+        df = pd.DataFrame(DEFAULT_RULES)
+
+        df.to_csv(CSV_FILE, index=False)
+
+        print("[+] Intelligence CSV created")
+
+
+def load_rules() -> list[Rule]:
+
+    initialize_csv()
+
+    try:
+
+        df = pd.read_csv(CSV_FILE)
+
+        required = {
+            "pattern_id",
+            "category",
+            "pattern",
+            "severity",
+            "action",
+            "enabled"
+        }
+
+        if not required.issubset(df.columns):
+            raise ValueError("Invalid CSV schema")
+
+        rules: list[Rule] = []
+
+        for _, row in df.iterrows():
+
+            if str(row["enabled"]).lower() not in ("true", "1", "yes"):
+                continue
+
+            pattern = str(row["pattern"])
+
+            # Validate regex before activating it.
+            re.compile(pattern)
+
+            rules.append({
+                "category": str(row["category"]),
+                "pattern": pattern,
+                "severity": str(row["severity"]).upper(),
+                "action": str(row["action"]).upper()
+            })
+
+        return rules
+
+    except Exception as error:
+
+        print("[!] CSV loading error:", error)
+        print("[!] Using built-in fallback rules")
+
+        return DEFAULT_RULES
+
+
+# ==========================================
+# ML MODEL TRAINING
+# ==========================================
+
+def train_model() -> PromptModel:
+
+    print("\n[+] Training GUARDIAN ML model...")
+
+    X = [item[0] for item in TRAINING_DATA]
+    y = [item[1] for item in TRAINING_DATA]
+
+    X_train, X_test, y_train, y_test = cast(
+        tuple[list[str], list[str], list[str], list[str]],
+        train_test_split(
+            X,
+            y,
+            test_size=0.25,
+            random_state=42,
+            stratify=y
+        )
+    )
+
+    model = cast(
+        PromptModel,
+        Pipeline([
+            (
+                "tfidf",
+                TfidfVectorizer(
+                    lowercase=True,
+                    ngram_range=(1, 2),
+                    sublinear_tf=True
+                )
+            ),
+            (
+                "classifier",
+                LogisticRegression(
+                    max_iter=1000,
+                    class_weight="balanced"
+                )
+            )
+        ])
+    )
+
+    model.fit(X_train, y_train)
+
+    predictions = model.predict(X_test)
+
+    print("\nML Evaluation:")
+    print(cast(str, classification_report(
+        y_test,
+        predictions,
+        zero_division=0
+    )))
+
+    joblib.dump(model, MODEL_FILE)  # type: ignore[reportUnknownMemberType, reportUnknownArgumentType]
+
+    print("[+] ML model saved:", MODEL_FILE)
+
+    return model
+
+
+def load_model() -> PromptModel:
+
+    if os.path.exists(MODEL_FILE):
+
+        try:
+            return cast(
+                PromptModel,
+                joblib.load(MODEL_FILE)  # type: ignore[reportUnknownMemberType]
+            )
+
+        except Exception:
+            print("[!] Model loading failed; retraining")
+
+    return train_model()
+
+
+# ==========================================
+# SENSITIVE DATA DETECTION
+# ==========================================
+
+def detect_sensitive_data(prompt: str) -> list[dict[str, str]]:
+
+    rules = load_rules()
+
+    findings: list[dict[str, str]] = []
+
+    for rule in rules:
+
+        try:
+
+            matches = re.finditer(
+                rule["pattern"],
+                prompt
+            )
+
+            for match in matches:
+
+                findings.append({
+                    "category": rule["category"],
+                    "value": match.group(),
+                    "severity": rule["severity"],
+                    "action": rule["action"]
+                })
+
+        except re.error:
+            continue
+
+    return findings
+
+
+# ==========================================
+# ML CLASSIFICATION
+# ==========================================
+
+def classify_prompt(
+    model: PromptModel,
+    prompt: str
+) -> tuple[str, float, dict[str, float]]:
+
+    probabilities = model.predict_proba([prompt])[0]
+
+    classes = model.classes_
+
+    results = dict(zip(classes, probabilities))
+
+    prediction = max(results, key=results.__getitem__)
+
+    confidence = results[prediction]
+
+    return prediction, float(confidence), results
+
+
+# ==========================================
+# RISK ENGINE
+# ==========================================
+
+def calculate_risk(
+    findings: Sequence[dict[str, str]],
+    prediction: str,
+    confidence: float
+) -> tuple[int, str]:
+
+    risk = 0
+
+    severity_scores = {
+        "LOW": 10,
+        "MEDIUM": 25,
+        "HIGH": 50,
+        "CRITICAL": 100
+    }
+
+    for finding in findings:
+
+        risk = max(
+            risk,
+            severity_scores.get(finding["severity"], 0)
+        )
+
+    if prediction in ("CREDENTIALS", "FINANCIAL_DATA"):
+        if confidence >= 0.50:
+            risk = max(risk, 70)
+
+    elif prediction in ("PERSONAL_DATA", "CONFIDENTIAL_DATA"):
+        if confidence >= 0.70:
+            risk = max(risk, 50)
+
+    if any(
+        item["severity"] == "CRITICAL"
+        for item in findings
+    ):
+        decision = "BLOCKED"
+
+    elif any(
+        item["action"] == "BLOCK"
+        for item in findings
+    ):
+        decision = "BLOCKED"
+
+    elif risk >= 50:
+        decision = "WARNING"
+
+    else:
+        decision = "SAFE"
+
+    return risk, decision
+
+
+# ==========================================
+# REDACTION ENGINE
+# ==========================================
+
+def redact_prompt(prompt: str, findings: Sequence[dict[str, str]]) -> str:
+
+    redacted = prompt
+
+    # Replace longer values first to avoid
+    # accidental overlapping replacements.
+
+    unique_values = sorted(
+        set(item["value"] for item in findings),
+        key=len,
+        reverse=True
+    )
+
+    for value in unique_values:
+
+        redacted = redacted.replace(
+            value,
+            "[SENSITIVE_DATA]"
+        )
+
+    return redacted
+
+
+# ==========================================
+# BASIC PROMPT CORRECTION
+# ==========================================
+
+def correct_prompt(prompt: str) -> str:
+
+    corrected = prompt.strip()
+
+    corrected = re.sub(
+        r"\s+",
+        " ",
+        corrected
+    )
+
+    if corrected and corrected[-1] not in ".!?":
+        corrected += "."
+
+    return corrected
+
+
+# ==========================================
+# MAIN SECURITY ENGINE
+# ==========================================
+
+def inspect_prompt(prompt: str, model: PromptModel) -> dict[str, object]:
+
+    print("\n" + "=" * 55)
+    print("GUARDIAN - SECURITY INSPECTION")
+    print("=" * 55)
+
+    prediction, confidence, _ = classify_prompt(
+        model,
+        prompt
+    )
+
+    findings = detect_sensitive_data(prompt)
+
+    risk, decision = calculate_risk(
+        findings,
+        prediction,
+        confidence
+    )
+
+    corrected = correct_prompt(prompt)
+
+    redacted = redact_prompt(
+        prompt,
+        findings
+    )
+
+    print("\n[ML CLASSIFICATION]")
+    print("Category:", prediction)
+    print("Confidence:", round(confidence * 100, 2), "%")
+
+    print("\n[DETECTION RESULTS]")
+
+    if findings:
+
+        for finding in findings:
+
+            print(
+                f"Category: {finding['category']} | "
+                f"Severity: {finding['severity']} | "
+                f"Action: {finding['action']}"
+            )
+
+            # Never print the sensitive value itself.
+
+    else:
+
+        print("No known sensitive patterns detected.")
+
+    print("\n[RISK ANALYSIS]")
+    print("Risk Score:", risk, "/100")
+    print("Decision:", decision)
+
+    print("\n[PROMPT CORRECTION]")
+    print(corrected)
+
+    if findings:
+
+        print("\n[REDACTED PROMPT]")
+        print(redacted)
+
+    print("\n[SECURITY DECISION]")
+
+    if decision == "SAFE":
+
+        print("SAFE: Prompt can proceed.")
+
+    elif decision == "WARNING":
+
+        print("WARNING: Review the prompt before submission.")
+
+    else:
+
+        print("BLOCKED: Remove sensitive information first.")
+
+    print("=" * 55)
+
+    return {
+        "decision": decision,
+        "risk_score": risk,
+        "category": prediction,
+        "confidence": confidence,
+        "findings": findings,
+        "corrected_prompt": corrected,
+        "redacted_prompt": redacted
+    }
+
+
+# ==========================================
+# APPLICATION ENTRY POINT
+# ==========================================
+
+def main() -> None:
+
+    print("""
+    ____                        _   ____                     _
+   |  _ \\ _ __ ___  _ __  _ __ | |_|  _ \\ GUARDIAN
+   | |_) | '__/ _ \\| '_ \\| '_ \\| __| |_) |
+   |  __/| | | (_) | | | | |_) | |_|  __/
+   |_|   |_|  \\___/|_| |_| .__/ \\__|_|
+                         |_|
+    AI PROMPT SECURITY ENGINE
+    """)
+
+    initialize_csv()
+
+    model = load_model()
+
+    print("\nGUARDIAN is ready.")
+    print("Type 'exit' to close.")
+
+    while True:
+
+        prompt = input("\nEnter your prompt: ")
+
+        if prompt.lower().strip() == "exit":
+            break
+
+        if not prompt.strip():
+            continue
+
+        inspect_prompt(prompt, model)
+
+
+if __name__ == "__main__":
+    main()

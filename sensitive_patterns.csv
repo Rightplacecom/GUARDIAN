@@ -1,0 +1,7 @@
+pattern_id,category,pattern,severity,action,enabled
+001,EMAIL,"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",HIGH,BLOCK,True
+002,PHONE,(?<!\d)(?:\+91[\s-]?)?[6-9]\d{9}(?!\d),HIGH,BLOCK,True
+003,PASSWORD,(?i)\b(?:password|passwd)\s*[:=]\s*\S+,CRITICAL,BLOCK,True
+004,API_KEY,(?i)\b(?:api[_ -]?key|access[_ -]?token)\s*[:=]\s*\S+,CRITICAL,BLOCK,True
+005,PRIVATE_KEY,-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----,CRITICAL,BLOCK,True
+006,AADHAAR,(?<!\d)\d{4}\s?\d{4}\s?\d{4}(?!\d),CRITICAL,BLOCK,True
