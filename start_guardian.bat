@@ -10,11 +10,8 @@ if not exist ".venv\Scripts\python.exe" (
   exit /b 1
 )
 
-set /p GUARDIAN_EXTENSION_ID=Enter the GUARDIAN ID from chrome://extensions: 
-if not defined GUARDIAN_EXTENSION_ID (
-  echo Extension ID is required to restrict API access.
-  exit /b 1
-)
+set "GUARDIAN_EXTENSION_ID="
+set /p "GUARDIAN_EXTENSION_ID=Enter GUARDIAN extension ID (optional, from chrome://extensions): "
 
 echo Starting GUARDIAN on 127.0.0.1:8765...
 ".venv\Scripts\python.exe" -m backend.guardian_api

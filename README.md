@@ -102,7 +102,7 @@ $env:GUARDIAN_EXTENSION_ID = "<the ID shown on chrome://extensions>"
 .\.venv\Scripts\python.exe -m backend.guardian_api
 ```
 
-The batch file asks for the extension ID each time and binds Uvicorn to `127.0.0.1:8765`. Keep the terminal open while using the extension. A healthy local check is available at `http://127.0.0.1:8765/health`; it reports API, model, and rules status. `/inspect` requires the exact configured extension origin.
+The batch file optionally asks for the extension ID and binds Uvicorn to `127.0.0.1:8765`. For the simplest local setup, leave the ID blank; `/inspect` accepts requests only from a syntactically valid Chrome extension origin. For stricter access, enter the ID shown on `chrome://extensions`, which restricts inspections to that exact extension. Keep the terminal open while using the extension. A healthy local check is available at `http://127.0.0.1:8765/health`; it reports API, model, and rules status.
 
 ### 4. Verify the extension
 

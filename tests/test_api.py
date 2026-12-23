@@ -60,6 +60,13 @@ def test_inspection_requires_extension_origin() -> None:
     assert response.status_code == 403
 
 
+def test_inspection_accepts_extension_when_id_is_not_configured(monkeypatch) -> None:
+    monkeypatch.delenv("GUARDIAN_EXTENSION_ID", raising=False)
+    with TestClient(guardian_api.app) as client:
+        response = post_prompt(client, "Explain binary search.")
+    assert response.status_code == 200
+
+
 def test_unavailable_model_fails_closed() -> None:
     with TestClient(guardian_api.app) as client:
         original_model = guardian_api.app.state.model

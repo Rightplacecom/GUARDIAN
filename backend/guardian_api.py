@@ -87,6 +87,7 @@ allowed_origin = extension_origin()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[allowed_origin] if allowed_origin else [],
+    allow_origin_regex=None if allowed_origin else r"^chrome-extension://[a-p]{32}$",
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
 )
@@ -94,7 +95,16 @@ app.add_middleware(
 
 async def require_extension_origin(request: Request) -> None:
     expected_origin = extension_origin()
-    if not expected_origin or request.headers.get("origin") != expected_origin:
+    request_origin = request.headers.get("origin")
+    if expected_origin:
+        authorized = request_origin == expected_origin
+    else:
+        authorized = bool(
+            request_origin
+            and request_origin.startswith("chrome-extension://")
+            and EXTENSION_ID_PATTERN.fullmatch(request_origin.removeprefix("chrome-extension://"))
+        )
+    if not authorized:
         raise HTTPException(
             status_code=403,
             detail="GUARDIAN extension origin is not authorized.",
