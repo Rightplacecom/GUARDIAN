@@ -1,6 +1,7 @@
 __pycache__/
 *.pyc
 *.pkl
+!backend/promptguard_model.pkl
 .venv/
 venv/
 .env

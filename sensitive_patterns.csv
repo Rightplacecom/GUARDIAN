@@ -5,3 +5,4 @@ pattern_id,category,pattern,severity,action,enabled
 004,API_KEY,(?i)\b(?:api[_ -]?key|access[_ -]?token)\s*[:=]\s*\S+,CRITICAL,BLOCK,True
 005,PRIVATE_KEY,-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----,CRITICAL,BLOCK,True
 006,AADHAAR,(?<!\d)\d{4}\s?\d{4}\s?\d{4}(?!\d),CRITICAL,BLOCK,True
+007,PERSONAL_CHAT,"(?is)^(?=.*\b(?:miss(?:ing)? you|love you|romantic|relationship|boyfriend|girlfriend|good ?night|my favorite distraction)\b)(?=.*(?m:^[^:\r\n]{1,40}:\s*[^\r\n]*\r?\n[^:\r\n]{1,40}:\s*\S)).+$",CRITICAL,BLOCK,True
