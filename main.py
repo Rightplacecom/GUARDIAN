@@ -137,6 +137,20 @@ DEFAULT_RULES: list[Rule] = [
         "action": "BLOCK",
         "enabled": True
     },
+    {
+        "pattern_id": "007",
+        "category": "PERSONAL_CHAT",
+        "pattern": (
+            r"(?is)^(?=.*\b(?:miss(?:ing)? you|love you|romantic|"
+            r"relationship|boyfriend|girlfriend|good ?night|"
+            r"my favorite distraction)\b)"
+            r"(?=.*(?m:^[^:\r\n]{1,40}:\s*[^\r\n]*\r?\n"
+            r"[^:\r\n]{1,40}:\s*\S)).+$"
+        ),
+        "severity": "CRITICAL",
+        "action": "BLOCK",
+        "enabled": True
+    }
 ]
 
 
@@ -548,6 +562,11 @@ def inspect_prompt(prompt: str, model: PromptModel) -> dict[str, object]:
         prompt,
         findings
     )
+    safe_corrected = (
+        "[SENSITIVE_DATA]"
+        if any(item["category"] == "PERSONAL_CHAT" for item in findings)
+        else redact_prompt(corrected, findings)
+    )
 
     print("\n[ML CLASSIFICATION]")
     print("Category:", prediction)
@@ -576,7 +595,7 @@ def inspect_prompt(prompt: str, model: PromptModel) -> dict[str, object]:
     print("Decision:", decision)
 
     print("\n[PROMPT CORRECTION]")
-    print(corrected)
+    print(safe_corrected)
 
     if findings:
 
@@ -605,7 +624,7 @@ def inspect_prompt(prompt: str, model: PromptModel) -> dict[str, object]:
         "category": prediction,
         "confidence": confidence,
         "findings": findings,
-        "corrected_prompt": corrected,
+        "corrected_prompt": safe_corrected,
         "redacted_prompt": redacted
     }
 
